@@ -63,11 +63,20 @@
   (define name (servicedef-name d))
   (define old (hash-ref defs name #f))
   (hash-set! defs name d)
+  ;; layouts computed from the replaced definition are stale
+  (hash-remove! layout-caches reg)
   (with-handlers ([(lambda (e) #t)
                    (lambda (e)
                      (if old (hash-set! defs name old) (hash-remove! defs name))
                      (raise e))])
     (check-value-type-cycles reg d)))
+
+;; namedarray layouts already computed, per registry: qualified name -> (cons primitive count).
+;; Computing a layout recursed into each nested namedarray once per path, 2^N steps for a chain
+;; where each namedarray uses the earlier one twice, and the name comes from the service (an
+;; unpacked namedarray array element), so a service could hang the client (as Core CORE-FS-1)
+(define layout-caches (make-weak-hasheq))
+(define (layout-cache reg) (hash-ref! layout-caches reg make-hash))
 
 (define (check-value-type-cycles reg d)
   (define state (make-hash)) ; qualified name -> 'active | 'done
@@ -327,6 +336,16 @@
 
 ;; returns (values element-primitive-symbol element-count)
 (define (namedarray-layout reg qname def)
+  (define cache (layout-cache reg))
+  (define known (hash-ref cache qname #f))
+  (cond
+    [known (values (car known) (cdr known))]
+    [else
+     (define-values (prim count) (namedarray-layout1 reg qname def))
+     (hash-set! cache qname (cons prim count))
+     (values prim count)]))
+
+(define (namedarray-layout1 reg qname def)
   (define ns (qualified-ns qname))
   (for/fold ([prim #f] [count 0]) ([m (in-list (entrydef-members def))]
                                    #:when (eq? (member-kind m) 'field))
