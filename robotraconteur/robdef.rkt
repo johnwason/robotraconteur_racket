@@ -195,13 +195,20 @@
               ([part (in-list (split-text-bytes (string->bytes/utf-8 text) #rx#","))]
                #:unless (equal? (string-trim part) ""))
       (match (regexp-match #px"^\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(?:=\\s*([-+]?(?:0x[0-9A-Fa-f]+|\\d+)))?\\s*$" part)
-        [(list _ nm #f) (values (cons (cons nm next) acc) (add1 next))]
+        [(list _ nm #f)
+         ;; the implicit value after 2147483647 does not fit an int32 (as the C++ core)
+         (when (> next 2147483647)
+           (error 'parse-robdef "enum implicit value out of range: ~a" nm))
+         (values (cons (cons nm next) acc) (add1 next))]
         [(list _ nm v)
-         (define n (if (regexp-match? #px"0x" v)
+         (define hex? (regexp-match? #px"0x" v))
+         (define n (if hex?
                        (let ([neg (string-prefix? v "-")])
                          (* (if neg -1 1)
                             (string->number (cadr (regexp-match #px"0x([0-9A-Fa-f]+)" v)) 16)))
                        (string->number v)))
+         (unless (or hex? (<= -2147483648 n 2147483647))
+           (error 'parse-robdef "enum value out of range: ~a" nm))
          (values (cons (cons nm n) acc) (add1 n))]
         [_ (error 'parse-robdef "invalid enum value: ~a" part)])))
   (reverse vals))
