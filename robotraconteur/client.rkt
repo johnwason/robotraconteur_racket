@@ -1095,6 +1095,11 @@
       (req obj 'PipeConnectReq name (make-elem "index" dt-int32 (vector index)))))
   (define idx (vector-ref (elem-data (find-elem (entry-elements res) "index")) 0))
   (define key (list (rr-object-path obj) name idx))
+  ;; a service returning an index already in use would replace the open endpoint, which then
+  ;; stops getting packets (as the C++ core, CORE-RD-32: refuse it)
+  (when (hash-ref (conn-pipes c) key #f)
+    (connect-done!)
+    (raise-rr-error 2 "RobotRaconteur.ProtocolError" (format "pipe endpoint index ~a already in use" idx)))
   (define p (pipe-endpoint obj m ns idx (make-async-channel) 1 #f #f '() '()))
   (hash-set! (conn-pipes c) key p)
   ;; packets that arrived before PipeConnectRet
