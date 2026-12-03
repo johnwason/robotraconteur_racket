@@ -183,9 +183,24 @@
   (dynamic-wind
    void
    (lambda ()
-     (send-entries! c (list en2))
-     (define res (sync/timeout request-timeout ch))
+     ;; The timeout covers the send: a service that stops reading must not hold
+     ;; the call (Core CORE-HS-9). A message that is not fully written is left
+     ;; to finish in its thread, so the stream stays in step.
+     (define send-res #f)
+     (define sender
+       (thread (lambda ()
+                 (set! send-res (with-handlers ([exn:fail? values])
+                                  (send-entries! c (list en2))
+                                  #t)))))
+     (define res
+       (sync/timeout request-timeout
+                     (replace-evt (thread-dead-evt sender)
+                                  (lambda (_)
+                                    (if (eq? send-res #t)
+                                        ch
+                                        (wrap-evt always-evt (lambda (_) (or send-res 'closed))))))))
      (cond
+       [(exn? res) (raise res)]
        [(not res) (raise-rr-error 101 "RobotRaconteur.RequestTimeout" "request timed out")]
        [(eq? res 'closed) (raise-rr-error 1 "RobotRaconteur.ConnectionError" "connection closed")]
        [(not (zero? (entry-error res))) (raise (entry->exn c res))]
